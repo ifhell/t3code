@@ -8,7 +8,9 @@ import {
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { makeProviderClientRegistry, type ProviderIcon } from "@t3tools/provider-core/client";
 import { modelShortName } from "@t3tools/provider-core/modelShortName";
+import { atomCodeClient } from "@t3tools/provider-atomcode/client";
 import { cursorClient } from "@t3tools/provider-cursor/client";
+import { dshClient } from "@t3tools/provider-dsh/client";
 import { fxClient } from "@t3tools/provider-fx/client";
 import { grokClient } from "@t3tools/provider-grok/client";
 import { kiroClient } from "@t3tools/provider-kiro/client";
@@ -56,6 +58,8 @@ export const providerClients = makeProviderClientRegistry([
   kiroClient,
   museClient,
   piClient,
+  atomCodeClient,
+  dshClient,
   acpRegistryClient,
 ]);
 
