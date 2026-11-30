@@ -8,13 +8,13 @@ import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpErrors from "effect-acp/errors";
-
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import { applyDshModelSelection, DSH_DRIVER_KIND, makeDshAcpRuntime } from "./acpSupport.ts";
+import { probeDshModelSubProviders } from "./status.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -55,6 +55,8 @@ export interface DshAdapterV2Options {
   readonly selfInvocation: SelfInvocation;
   readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
   readonly testHooks?: Parameters<typeof makeAcpAdapterV2>[0]["testHooks"];
+  /** Route each probed model id was listed under in the dump, for the ACP selector. */
+  readonly modelSubProviders: ReadonlyMap<string, string>;
   /** Replaces the `dsh --profile acp` launch (replay tests). */
   readonly makeRuntime?: (
     input: AcpAdapterV2RuntimeInput,
@@ -80,9 +82,11 @@ function makeDshAcpAdapterFlavor(options: DshAdapterV2Options): AcpAdapterV2Flav
     capabilities: DshProviderCapabilitiesV2,
     makeRuntime: (input) => makeRuntime({ ...input }),
     // Writes the probed model through dsh's model option even when the opened
-    // session's option does not list it (it may be configured after open).
-    applyModelSelection: ({ runtime, modelSelection }) =>
-      applyDshModelSelection(runtime, modelSelection),
+    // session's option does not list it (it may be configured after open). The
+    // dump listed each model under a provider route, which the ACP selector needs.
+    resolveSubProvider: ({ model }) => options.modelSubProviders.get(model),
+    applyModelSelection: ({ runtime, modelSelection, subProvider }) =>
+      applyDshModelSelection(runtime, modelSelection, subProvider),
   };
 }
 
@@ -121,11 +125,19 @@ export const makeDshAdapterV2Driver = (): ProviderAdapterDriver<
       const selfInvocation = yield* resolveSelfInvocation();
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
       const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const environment = yield* mergeProviderInstanceEnvironment(
+        input.environment,
+        hostEnvironment,
+      );
       return yield* makeDshAdapterV2({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
-        environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        environment,
         selfInvocation,
+        modelSubProviders: yield* probeDshModelSubProviders(input.config, environment).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        ),
         nativeLogging: (threadId) =>
           makeNativeLogger({
             nativeEventLogger: providerEventLoggers.native,

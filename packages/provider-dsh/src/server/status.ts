@@ -1,4 +1,4 @@
-import { type ServerProviderModel } from "@t3tools/contracts";
+import { type ServerProviderModel, type ProviderOptionDescriptor } from "@t3tools/contracts";
 import type { DshSettings } from "../settings.ts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -25,6 +25,41 @@ import {
 
 const DSH_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 
+const DSH_EFFORT_LABELS: Record<string, string> = {
+  off: "Off (API default)",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "XHigh",
+  max: "Max",
+  none: "None",
+};
+
+/**
+ * A dump model's `reasoningEfforts` (a `{ id: label }` map, e.g.
+ * `{ low: "low", high: "high" }`) as the model's own effort option. A model
+ * with no map gets the empty shared capabilities, so no selector shows.
+ */
+const dshEffortDescriptor = (efforts: unknown): ProviderOptionDescriptor | undefined => {
+  if (typeof efforts !== "object" || efforts === null) return undefined;
+  const options: Array<{ id: string; label: string }> = [];
+  for (const [key, value] of Object.entries(efforts as Record<string, unknown>)) {
+    const id = key.trim().toLowerCase();
+    if (id.length === 0) continue;
+    // dsh's map is `{ level: label }`; a falsy value marks the level unselectable.
+    if (value === false || value === null || value === undefined) continue;
+    const label =
+      typeof value === "string" && value.trim().length > 0
+        ? value.trim()
+        : (DSH_EFFORT_LABELS[id] ?? id);
+    options.push({ id, label });
+  }
+  return options.length === 0
+    ? undefined
+    : { id: "reasoning_effort", label: "Effort", type: "select", options };
+};
+
 /**
  * Reads the model ids out of a `dsh --profile acp --dump-config` dump: only
  * `config.providers.*.models[].id` (with an optional `name`) is stable, and a
@@ -43,7 +78,7 @@ export function parseDshConfigModels(output: string): ReadonlyArray<ServerProvid
   const seen = new Set<string>();
   const collect = (providers: unknown) => {
     if (typeof providers !== "object" || providers === null) return;
-    for (const provider of Object.values(providers as Record<string, unknown>)) {
+    for (const [route, provider] of Object.entries(providers as Record<string, unknown>)) {
       if (typeof provider !== "object" || provider === null) continue;
       const list = (provider as { models?: unknown }).models;
       if (!Array.isArray(list)) continue;
@@ -55,7 +90,23 @@ export function parseDshConfigModels(output: string): ReadonlyArray<ServerProvid
         if (seen.has(id)) continue;
         seen.add(id);
         const label = typeof name === "string" && name.trim().length > 0 ? name.trim() : id;
-        models.push({ slug: id, name: label, isCustom: false, capabilities: null });
+        const descriptor = dshEffortDescriptor(
+          (model as { reasoningEfforts?: unknown }).reasoningEfforts,
+        );
+        const capabilities =
+          descriptor === undefined
+            ? DSH_MODEL_CAPABILITIES
+            : createModelCapabilities({ optionDescriptors: [descriptor] });
+        models.push({
+          slug: id,
+          name: label,
+          // The dump lists models nested under their route; the ACP selector
+          // needs that route, carried as subProvider so the runtime can rebuild
+          // `[provider, model]` (the raw id alone omits it).
+          subProvider: route.trim().length > 0 ? route.trim() : undefined,
+          isCustom: false,
+          capabilities,
+        });
       }
     }
   };
@@ -169,6 +220,34 @@ const probeDshModels = (
       const output = option.value;
       if (output.code !== 0) return [];
       return parseDshConfigModels(output.stdout);
+    }),
+  );
+
+/**
+ * Each probed model id's route (the dump provider it was listed under), which
+ * dsh's ACP model selector needs alongside the id. A failed probe yields an
+ * empty map, so the selector falls back to the raw id.
+ */
+export const probeDshModelSubProviders = (
+  settings: DshSettings,
+  environment: NodeJS.ProcessEnv,
+): Effect.Effect<ReadonlyMap<string, string>, never, ChildProcessSpawner.ChildProcessSpawner> =>
+  runDshCli(
+    settings,
+    ["--profile", "acp", "--dump-config"],
+    providerProbeEnvironment(environment),
+  ).pipe(
+    Effect.timeoutOption(
+      resolveProviderProbeTimeoutMs("dsh", MODELS_PROBE_TIMEOUT_MS, environment),
+    ),
+    Effect.orElseSucceed(() => Option.none()),
+    Effect.map((option): ReadonlyMap<string, string> => {
+      if (Option.isNone(option) || option.value.code !== 0) return new Map();
+      const map = new Map<string, string>();
+      for (const model of parseDshConfigModels(option.value.stdout)) {
+        if (model.subProvider !== undefined) map.set(model.slug, model.subProvider);
+      }
+      return map;
     }),
   );
 

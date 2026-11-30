@@ -19,6 +19,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { DshSettings } from "../settings.ts";
 import { DshDriver } from "./driver.ts";
+import { dshModelSelectorValue } from "./acpSupport.ts";
 import { parseDshConfigModels } from "./status.ts";
 
 const HOME_RELATIVE_SETTINGS = Schema.decodeSync(DshSettings)({ binaryPath: "~/tools/dsh" });
@@ -85,6 +86,10 @@ const DSH_DUMP_CONFIG = `- ref: llm-pi-ai
         models:
           - id: runcrate/deepseek-ai/DeepSeek-V4.1-Flash
             name: DeepSeek V4.1 Flash
+            reasoningEfforts:
+              low: low
+              high: high
+              max: max
           - id: runcrate/moonshot/Kimi-K2
             name: Kimi K2
       magpie-anthropic:
@@ -151,5 +156,54 @@ it.layer(layerTest)("parseDshConfigModels", (it) => {
   it("returns nothing for an empty or unparseable dump", () => {
     assert.deepEqual(parseDshConfigModels(""), []);
     assert.deepEqual(parseDshConfigModels("not: [ valid"), []);
+  });
+
+  it("carries each model's reasoningEfforts as its effort option", () => {
+    const models = parseDshConfigModels(DSH_DUMP_CONFIG);
+    const effortOptions = (slug: string) => {
+      const descriptor = models
+        .find((model) => model.slug === slug)
+        ?.capabilities?.optionDescriptors?.find((entry) => entry.id === "reasoning_effort");
+      return descriptor?.type === "select" ? descriptor.options.map((option) => option.id) : [];
+    };
+    assert.deepEqual(effortOptions("runcrate/deepseek-ai/DeepSeek-V4.1-Flash"), [
+      "low",
+      "high",
+      "max",
+    ]);
+    // A model with no reasoningEfforts map gets no effort selector.
+    assert.deepEqual(effortOptions("runcrate/moonshot/Kimi-K2"), []);
+  });
+
+  it("records the route each model was listed under", () => {
+    const models = parseDshConfigModels(DSH_DUMP_CONFIG);
+    const subProvider = (slug: string) => models.find((model) => model.slug === slug)?.subProvider;
+    assert.equal(subProvider("runcrate/moonshot/Kimi-K2"), "magpie");
+    assert.equal(subProvider("claude-sonnet-4.5"), "magpie-anthropic");
+  });
+});
+
+it.layer(layerTest)("dshModelSelectorValue", (it) => {
+  it("encodes the route and the model id dsh lists under it", () => {
+    // The dump id is `<route>/<model>`; dsh's wire value keeps the full id.
+    assert.equal(
+      dshModelSelectorValue("runcrate/deepseek-ai/DeepSeek-V4.1-Flash", "magpie"),
+      JSON.stringify(["magpie", "runcrate/deepseek-ai/DeepSeek-V4.1-Flash"]),
+    );
+    // A model whose id is not prefixed by the route keeps its id verbatim.
+    assert.equal(
+      dshModelSelectorValue("claude-sonnet-4.5", "magpie-anthropic"),
+      JSON.stringify(["magpie-anthropic", "claude-sonnet-4.5"]),
+    );
+    // A value the caller already encoded is passed through untouched.
+    assert.equal(
+      dshModelSelectorValue(JSON.stringify(["magpie", "x"]), "magpie"),
+      JSON.stringify(["magpie", "x"]),
+    );
+    // Without a known route the id stands for both halves.
+    assert.equal(
+      dshModelSelectorValue("loomy/GLM-5.3-Flash"),
+      JSON.stringify(["loomy/GLM-5.3-Flash", "loomy/GLM-5.3-Flash"]),
+    );
   });
 });

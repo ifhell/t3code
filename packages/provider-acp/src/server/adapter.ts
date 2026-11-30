@@ -535,6 +535,8 @@ export interface AcpAdapterV2Flavor {
   /** Values the client shows for options a new session's selection leaves unset. */
   readonly unsetOptionDefaults?: Effect.Effect<NonNullable<ModelSelection["options"]>>;
   readonly resolveModelId?: (selection: ModelSelection) => string | undefined;
+  /** The route a chosen model was listed under, when the catalog carries one per model. */
+  readonly resolveSubProvider?: (selection: ModelSelection) => string | undefined;
   /**
    * The agent advertises its model option only after `session/new` returns
    * (Kiro sends it in a `config_option_update`), so in-session model switching
@@ -549,6 +551,8 @@ export interface AcpAdapterV2Flavor {
     readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
     readonly startResult: AcpSessionRuntime.AcpSessionRuntimeStartResult;
     readonly modelSelection: ModelSelection;
+    /** The route the chosen model was listed under, when the catalog reports one. */
+    readonly subProvider?: string | undefined;
     /** The session's advertised models (`sessionSetupResult.models`), when the agent reports them. */
     readonly availableModels?: AcpSessionRuntime.AcpSessionRuntimeStartResult["sessionSetupResult"]["models"];
   }) => Effect.Effect<string | undefined, EffectAcpErrors.AcpError>;
@@ -9305,6 +9309,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 runtime,
                 startResult,
                 modelSelection,
+                subProvider: flavor.resolveSubProvider?.(modelSelection),
                 availableModels: (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models,
               })
               .pipe(Effect.mapError(rejectedModel));
