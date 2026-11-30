@@ -14,7 +14,7 @@ import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
-import { DSH_DRIVER_KIND, makeDshAcpRuntime } from "./acpSupport.ts";
+import { applyDshModelSelection, DSH_DRIVER_KIND, makeDshAcpRuntime } from "./acpSupport.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -79,6 +79,10 @@ function makeDshAcpAdapterFlavor(options: DshAdapterV2Options): AcpAdapterV2Flav
     runtimeHarness: "dsh",
     capabilities: DshProviderCapabilitiesV2,
     makeRuntime: (input) => makeRuntime({ ...input }),
+    // Writes the probed model through dsh's model option even when the opened
+    // session's option does not list it (it may be configured after open).
+    applyModelSelection: ({ runtime, modelSelection }) =>
+      applyDshModelSelection(runtime, modelSelection),
   };
 }
 

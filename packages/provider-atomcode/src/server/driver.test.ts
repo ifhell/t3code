@@ -168,10 +168,7 @@ it.layer(layerTest)("parseAtomCodeConfigModels", (it) => {
       "",
       '[models."AtomGit-glm5.3-flash"]',
       'model = "glm5.3-flash"',
-      "reasoning_effort_levels = [",
-      '    "low",',
-      '    "high",',
-      "]",
+      'reasoning_effort_levels = ["low", "high"]',
       "",
       '[models."AtomGit-qwen3.8-27b"]',
       'model = "qwen3.8-27b"',
@@ -183,6 +180,39 @@ it.layer(layerTest)("parseAtomCodeConfigModels", (it) => {
     assert.deepEqual(
       parseAtomCodeConfigModels(config).map((model) => model.slug),
       ["AtomGit-glm5.3-flash", "AtomGit-qwen3.8-27b"],
+    );
+  });
+
+  it("carries each model's reasoning_effort_levels as its effort option", () => {
+    const config = [
+      '[models."AtomGit-glm5.3-flash"]',
+      'model = "glm5.3-flash"',
+      'reasoning_effort_levels = ["low", "high"]',
+      "",
+      '[models."AtomGit-qwen3.8-27b"]',
+      'model = "qwen3.8-27b"',
+      'reasoning_effort_levels = ["low", "medium", "xhigh"]',
+      "",
+      "[lsp]",
+      "enabled = false",
+      "",
+    ].join("\n");
+    const [glm, qwen] = parseAtomCodeConfigModels(config);
+    const options = (model: NonNullable<typeof glm>) =>
+      model.capabilities?.optionDescriptors
+        ?.filter((descriptor) => descriptor.type === "select")
+        .flatMap((descriptor) => descriptor.options.map((option) => option.id));
+    assert.deepEqual(options(glm!), ["low", "high"]);
+    assert.deepEqual(options(qwen!), ["low", "medium", "xhigh"]);
+  });
+
+  it("falls back to the shared presets for a model with no effort levels", () => {
+    const models = parseAtomCodeConfigModels('[models."AtomGit-glm5.3-flash"]\nmodel = "x"\n');
+    const descriptor = models[0]?.capabilities?.optionDescriptors?.[0];
+    assert.equal(descriptor?.id, "reasoning_effort");
+    assert.deepEqual(
+      descriptor?.type === "select" ? descriptor.options.map((option) => option.id) : [],
+      ["off", "high", "max"],
     );
   });
 

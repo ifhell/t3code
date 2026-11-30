@@ -549,6 +549,8 @@ export interface AcpAdapterV2Flavor {
     readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
     readonly startResult: AcpSessionRuntime.AcpSessionRuntimeStartResult;
     readonly modelSelection: ModelSelection;
+    /** The session's advertised models (`sessionSetupResult.models`), when the agent reports them. */
+    readonly availableModels?: AcpSessionRuntime.AcpSessionRuntimeStartResult["sessionSetupResult"]["models"];
   }) => Effect.Effect<string | undefined, EffectAcpErrors.AcpError>;
   /**
    * Model-selection option ids `applyModelSelection` sets itself under a
@@ -9303,6 +9305,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 runtime,
                 startResult,
                 modelSelection,
+                availableModels: (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models,
               })
               .pipe(Effect.mapError(rejectedModel));
           } else if (requestedModel.length > 0) {

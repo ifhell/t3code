@@ -4,6 +4,7 @@ import { type OrchestrationV2ProviderCapabilities } from "@t3tools/contracts";
 import { AtomCodeSettings } from "../settings.ts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -84,7 +85,7 @@ function makeAtomCodeAcpAdapterFlavor(options: AtomCodeAdapterV2Options): AcpAda
     capabilities: AtomCodeProviderCapabilitiesV2,
     makeRuntime: (input) => makeRuntime({ ...input }).pipe(Effect.map(withAtomCodeSessionMode)),
     applyModelSelection: ({ runtime, modelSelection }) =>
-      applyAtomCodeModelSelection(runtime, modelSelection),
+      applyAtomCodeModelSelection(runtime, modelSelection, Option.none()),
     ownedModelOptionIds: [ATOMCODE_MODE_CONFIG_ID],
     lockSessionModeToPolicy: true,
     sessionModeForPolicy: atomCodeSessionModeForPolicy,

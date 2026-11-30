@@ -1,4 +1,8 @@
-import { type ServerProviderAuth, type ServerProviderModel } from "@t3tools/contracts";
+import {
+  type ServerProviderAuth,
+  type ServerProviderModel,
+  type ProviderOptionDescriptor,
+} from "@t3tools/contracts";
 import type { AtomCodeSettings } from "../settings.ts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -28,6 +32,7 @@ import {
   spawnAndCollect,
 } from "@t3tools/provider-core/server/snapshotProbe";
 
+/** Models without their own effort levels fall back to AtomCode's shared option. */
 const ATOMCODE_MODEL_CAPABILITIES = createModelCapabilities({
   optionDescriptors: [ATOMCODE_EFFORT_OPTION_DESCRIPTOR],
 });
@@ -146,30 +151,102 @@ const checkAtomCodeAuth = Effect.fn("checkAtomCodeAuth")(function* (
   return { status: "unauthenticated" };
 });
 
+const ATOMCODE_EFFORT_LABELS: Record<string, string> = {
+  off: "Off (API default)",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "XHigh",
+  max: "Max",
+  none: "None",
+  minimal: "Minimal",
+};
+
+/** A model's own `reasoning_effort_levels`, as the session's effort option. */
+const atomCodeEffortDescriptor = (
+  levels: ReadonlyArray<string>,
+): ProviderOptionDescriptor | undefined => {
+  const unique = [...new Set(levels.map((level) => level.trim().toLowerCase()))].filter(
+    (level) => level.length > 0,
+  );
+  if (unique.length === 0) return undefined;
+  return {
+    id: "reasoning_effort",
+    label: "Effort",
+    type: "select",
+    options: unique.map((level) => ({ id: level, label: ATOMCODE_EFFORT_LABELS[level] ?? level })),
+  };
+};
+
+const decodeTomlStringArray = (raw: string): string[] => {
+  const inner = raw
+    .trim()
+    .replace(/^\[/, "")
+    .replace(/\],?\s*$/, "");
+  if (inner.trim().length === 0) return [];
+  const values: string[] = [];
+  const pattern = /"((?:[^"\\]|\\.)*)"|'([^']*)'/g;
+  for (const match of inner.matchAll(pattern)) {
+    const value = (match[1] ?? match[2] ?? "").trim();
+    if (value.length > 0) values.push(value);
+  }
+  return values;
+};
+
 /**
- * Reads the model ids out of AtomCode's `config.toml`: each `[models."<id>"]`
- * header is a model the selector accepts verbatim, so only that header line is
- * read. A missing or malformed config yields no probed models.
+ * Reads AtomCode's `config.toml`: each `[models."<id>"]` header is a model the
+ * selector accepts verbatim, and the `reasoning_effort_levels` written under it
+ * are the effort levels that model accepts. A missing or malformed config
+ * yields no probed models.
  */
 export function parseAtomCodeConfigModels(output: string): ReadonlyArray<ServerProviderModel> {
-  const ids = new Set<string>();
+  const models = new Map<string, string[]>();
+  let current: string | undefined;
   for (const line of output.split(/\r?\n/)) {
     const header = /^\s*\[models\.(?:"((?:[^"\\]|\\.)*)"|([A-Za-z0-9_-]+))\]\s*(?:#.*)?$/.exec(
       line,
     );
-    if (header === null) continue;
-    const quoted = header[1] === undefined ? header[2] : header[1].replace(/\\(.)/g, "$1");
-    const id = quoted?.trim();
-    if (id !== undefined && id.length > 0) ids.add(id);
+    if (header !== null) {
+      const quoted = header[1] === undefined ? header[2] : header[1].replace(/\\(.)/g, "$1");
+      const id = quoted?.trim();
+      current = id !== undefined && id.length > 0 ? id : undefined;
+      if (current !== undefined && !models.has(current)) models.set(current, []);
+      continue;
+    }
+    if (current === undefined) continue;
+    // Any other table header ends the model's own key block.
+    if (/^\s*\[/.test(line)) {
+      current = undefined;
+      continue;
+    }
+    const levels = readReasoningEffortLevels(line);
+    if (levels !== undefined) models.set(current, levels);
   }
 
-  return [...ids].sort().map((slug) => ({
-    slug,
-    name: slug,
-    isCustom: false,
-    capabilities: null,
-  }));
+  return [...models.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([slug, levels]) => {
+      const descriptor = atomCodeEffortDescriptor(levels);
+      return {
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities:
+          descriptor === undefined
+            ? ATOMCODE_MODEL_CAPABILITIES
+            : createModelCapabilities({ optionDescriptors: [descriptor] }),
+      };
+    });
 }
+
+/**
+ * One-line form `reasoning_effort_levels = ["low", "high"]`. A multi-line TOML
+ * array is not read here, a rare hand-edit that just falls back to the shared presets.
+ */
+const readReasoningEffortLevels = (line: string): string[] | undefined => {
+  const match = /^\s*reasoning_effort_levels\s*=\s*(\[[^\]]*\])\s*(?:#.*)?$/.exec(line);
+  return match === null ? undefined : decodeTomlStringArray(match[1]!);
+};
 
 /**
  * Reads AtomCode's `config.toml` for its configured model ids. A passive file

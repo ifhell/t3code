@@ -9,6 +9,7 @@ import type { AtomCodeSettings } from "../settings.ts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
@@ -148,19 +149,66 @@ export const applyAtomCodeModelSelection = Effect.fn("applyAtomCodeModelSelectio
     "getConfigOptions" | "setConfigOption"
   >,
   modelSelection: ModelSelection,
+  modelEfforts: Option.Option<ReadonlyArray<string>>,
 ): Effect.fn.Return<string | undefined, EffectAcpErrors.AcpError> {
   const requested = modelSelection.model.trim();
-  if (requested.length === 0 || requested === ATOMCODE_DEFAULT_MODEL_SLUG) return undefined;
-  const current = (yield* runtime.getConfigOptions).find(
-    (entry) => entry.id === ATOMCODE_MODEL_CONFIG_ID && entry.type === "select",
-  )?.currentValue;
-  if (requested === current) return current;
+  const effort = readAtomCodeEffort(modelSelection);
+  const applyEffortIfAny = (): Effect.Effect<unknown, EffectAcpErrors.AcpError> => {
+    if (effort === undefined) return Effect.void;
+    const mapped = mapAtomCodeEffort(effort, modelEfforts);
+    return Option.isNone(mapped)
+      ? Effect.void
+      : runtime
+          .setConfigOption(ATOMCODE_EFFORT_CONFIG_ID, mapped.value, { allowUnlistedValue: true })
+          .pipe(Effect.orElseSucceed(() => ({})));
+  };
+  if (requested.length === 0 || requested === ATOMCODE_DEFAULT_MODEL_SLUG) {
+    // "Default" keeps AtomCode's model; a saved effort still rides the settable session option.
+    yield* applyEffortIfAny();
+    return undefined;
+  }
   // AtomCode's config may name models its session option does not list, so unlisted ids go through.
   yield* runtime.setConfigOption(ATOMCODE_MODEL_CONFIG_ID, requested, {
     allowUnlistedValue: true,
   });
+  yield* applyEffortIfAny();
   return requested;
 });
+
+const ATOMCODE_EFFORT_CONFIG_ID = "reasoning_effort";
+const ATOMCODE_EFFORT_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+function readAtomCodeEffort(modelSelection: ModelSelection): string | undefined {
+  const option = modelSelection.options?.find((entry) => entry.id === ATOMCODE_EFFORT_CONFIG_ID);
+  const value = typeof option?.value === "string" ? option.value.trim().toLowerCase() : "";
+  return value.length === 0 ? undefined : value;
+}
+
+/**
+ * Maps a saved level onto one this model accepts: the same level, else the
+ * nearest lower preset (or the lowest). A model with no levels sent falls back
+ * to AtomCode's shared presets. Returns None only when nothing can be sent.
+ */
+function mapAtomCodeEffort(
+  level: string,
+  modelEfforts: Option.Option<ReadonlyArray<string>>,
+): Option.Option<string> {
+  const accepted = Option.match(modelEfforts, {
+    onNone: () => [...ATOMCODE_EFFORT_ORDER] as string[],
+    onSome: (levels) => levels.map((entry) => entry.trim().toLowerCase()),
+  });
+  const usable = accepted.filter((value) => value.length > 0);
+  if (usable.length === 0) return Option.none();
+  if (usable.includes(level)) return Option.some(level);
+  const rank = (value: string) => {
+    const index = ATOMCODE_EFFORT_ORDER.indexOf(value as (typeof ATOMCODE_EFFORT_ORDER)[number]);
+    return index === -1 ? Number.POSITIVE_INFINITY : index;
+  };
+  const sorted = [...usable].sort((a, b) => rank(a) - rank(b));
+  const target = rank(level);
+  const below = sorted.filter((value) => rank(value) <= target);
+  return Option.some(below.at(-1) ?? sorted[0]!);
+}
 
 /** The shared option loop writes a stored effort; a thread without one keeps AtomCode's config. */
 export const ATOMCODE_EFFORT_OPTION_DESCRIPTOR: ProviderOptionDescriptor = {
