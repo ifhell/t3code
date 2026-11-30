@@ -46,6 +46,8 @@ export const applyDshModelSelection = Effect.fn("applyDshModelSelection")(functi
   subProvider?: string,
 ): Effect.fn.Return<string | undefined, EffectAcpErrors.AcpError> {
   const requested = modelSelection.model.trim();
+  // Only a level the user actually picked is forwarded; an unpicked effort must
+  // stay on the provider default, since not every model accepts an effort arg.
   const effort = Option.fromUndefinedOr(readDshEffort(modelSelection));
   if (requested.length === 0 || requested === DSH_DEFAULT_MODEL_SLUG) {
     // "Default" keeps dsh's model; a saved effort still rides the session option.
