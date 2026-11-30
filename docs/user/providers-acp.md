@@ -8,7 +8,7 @@ T3 Code negotiates ACP v2 preview when supported and falls back to ACP v1 automa
 
 - **From the ACP Registry**: Open **Settings → Providers → Add provider → Show more**, search for an agent compatible with your server, click **Add**, and complete sign-in. Registry agents are third-party code—review an agent's source and license before adding it.
 - **Local ACP command**: Under **Show more → Local ACP command**, enter the executable path/name, literal arguments (one per row—no shell expansion; e.g., `dsh` with `--profile` and `acp`), and a display name. AtomCode works the same way (`atomcode` with `acp`) once its provider config names a model.
-- **No ACP, no session**: agents that only speak their own protocol or just run a TUI cannot be driven — T3 Code sessions need the agent's structured stream. ZCode, for example, ships no ACP mode and an undocumented private `app-server`, so it cannot be added here until it serves ACP.
+- **No ACP, no session**: agents that only speak their own protocol or just run a TUI cannot be driven — T3 Code sessions need the agent's structured stream. ZCode, for example, ships no ACP mode and an undocumented private `app-server`, so it cannot be added here until it serves ACP. (Evaluated 2026-11: an Orca-style terminal-only port was rejected — it rides Orca's own terminal-tab, agent-hook-listener and session-vault subsystems, none of which exist here, and a PTY-scraping native adapter would need a maintainer-owned integration against an undocumented protocol. The upstream path is asking Z.ai to expose ACP over its `app-server`; T3 Code then picks ZCode up with zero code via this page.)
 
 ## Installation and updates
 
