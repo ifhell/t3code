@@ -19,6 +19,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { DshSettings } from "../settings.ts";
 import { DshDriver } from "./driver.ts";
+import { parseDshConfigModels } from "./status.ts";
 
 const HOME_RELATIVE_SETTINGS = Schema.decodeSync(DshSettings)({ binaryPath: "~/tools/dsh" });
 
@@ -41,21 +42,29 @@ const layerTest = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
   ),
 );
 
-/** Records each spawned command and answers only `--version`. */
+/** Records each spawned command and answers `--version` and `--dump-config`. */
 function recordingSpawner(launches: Array<string>) {
   return ChildProcessSpawner.make((command) => {
     const standard = ChildProcess.isStandardCommand(command);
     if (standard) launches.push(command.command);
-    const version = standard && command.args.join(" ") === "--version";
+    const args = standard ? command.args.join(" ") : "";
+    const version = args === "--version";
+    const dumpConfig = args === "--profile acp --dump-config";
+    const stdout = () =>
+      version
+        ? Stream.make("0.2.3-alpha.2\n")
+        : dumpConfig
+          ? Stream.make(DSH_DUMP_CONFIG)
+          : Stream.empty;
     return Effect.succeed(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(version ? 0 : 2)),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(version || dumpConfig ? 0 : 2)),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
         stdin: Sink.drain,
-        stdout: version ? Stream.encodeText(Stream.make("0.2.3-alpha.2\n")) : Stream.empty,
+        stdout: Stream.encodeText(stdout()),
         stderr: Stream.empty,
         all: Stream.empty,
         getInputFd: () => Sink.drain,
@@ -64,6 +73,34 @@ function recordingSpawner(launches: Array<string>) {
     );
   });
 }
+
+// Mirrors the shape of `dsh --profile acp --dump-config`: a list of plugin
+// entries, each with a `config`, some carrying providers. Kept as plain YAML
+// because only the parsed providers config matters to the parser.
+const DSH_DUMP_CONFIG = `- ref: llm-pi-ai
+  config:
+    providers:
+      magpie:
+        api: openai-completions
+        models:
+          - id: runcrate/deepseek-ai/DeepSeek-V4.1-Flash
+            name: DeepSeek V4.1 Flash
+          - id: runcrate/moonshot/Kimi-K2
+            name: Kimi K2
+      magpie-anthropic:
+        api: anthropic-messages
+        models:
+          - id: claude-sonnet-4.5
+            name: Claude Sonnet 4.5
+          - id: runcrate/deepseek-ai/DeepSeek-V4.1-Flash
+            name: Duplicate id is deduped
+- ref: agent-default-model
+  config:
+    provider: magpie
+- ref: acp
+  config:
+    mode: host
+`;
 
 it.layer(layerTest)("DshDriver", (it) => {
   it.effect("probes the dsh binary and reports it installed", () =>
@@ -84,6 +121,35 @@ it.layer(layerTest)("DshDriver", (it) => {
       assert.isTrue(snapshot.installed);
       // The generic version parse keeps the release line only.
       assert.equal(snapshot.version, "0.2.3");
+      // "Default" plus every id the acp profile's providers advertise, deduped.
+      assert.deepEqual(
+        snapshot.models.map((model) => model.slug),
+        [
+          "default",
+          "runcrate/deepseek-ai/DeepSeek-V4.1-Flash",
+          "runcrate/moonshot/Kimi-K2",
+          "claude-sonnet-4.5",
+        ],
+      );
     }),
   );
+});
+
+it.layer(layerTest)("parseDshConfigModels", (it) => {
+  it("reads provider model ids with names and dedupes repeats", () => {
+    const models = parseDshConfigModels(DSH_DUMP_CONFIG);
+    assert.deepEqual(
+      models.map((model) => [model.slug, model.name]),
+      [
+        ["runcrate/deepseek-ai/DeepSeek-V4.1-Flash", "DeepSeek V4.1 Flash"],
+        ["runcrate/moonshot/Kimi-K2", "Kimi K2"],
+        ["claude-sonnet-4.5", "Claude Sonnet 4.5"],
+      ],
+    );
+  });
+
+  it("returns nothing for an empty or unparseable dump", () => {
+    assert.deepEqual(parseDshConfigModels(""), []);
+    assert.deepEqual(parseDshConfigModels("not: [ valid"), []);
+  });
 });

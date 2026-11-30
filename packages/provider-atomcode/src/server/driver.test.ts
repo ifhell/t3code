@@ -21,7 +21,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { AtomCodeSettings } from "../settings.ts";
 import { AtomCodeDriver } from "./driver.ts";
-import { checkAtomCodeProviderStatus } from "./status.ts";
+import { checkAtomCodeProviderStatus, parseAtomCodeConfigModels } from "./status.ts";
 
 const ENABLED_ATOMCODE_SETTINGS = Schema.decodeSync(AtomCodeSettings)({ enabled: true });
 
@@ -126,4 +126,68 @@ it.layer(layerTest)("AtomCodeDriver", (it) => {
       assert.isTrue(snapshot.installed);
     }),
   );
+
+  it.effect("lists the configured models from config.toml", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-atomcode-home-" });
+      yield* fileSystem.writeFileString(`${home}/auth.toml`, "[account]\n");
+      yield* fileSystem.writeFileString(
+        `${home}/config.toml`,
+        [
+          'default_model = "AtomGit-glm5.3-flash"',
+          "",
+          '[models."AtomGit-glm5.3-flash"]',
+          'model = "glm5.3-flash"',
+          "",
+          '[models."AtomGit-qwen3.8-27b"]',
+          'model = "qwen3.8-27b"',
+          "",
+        ].join("\n"),
+      );
+      const snapshot = yield* checkAtomCodeProviderStatus(ENABLED_ATOMCODE_SETTINGS, {
+        ATOMCODE_HOME: home,
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, recordingSpawner([])));
+      assert.deepEqual(
+        snapshot.models.map((model) => model.slug),
+        ["default", "AtomGit-glm5.3-flash", "AtomGit-qwen3.8-27b"],
+      );
+    }),
+  );
+});
+
+it.layer(layerTest)("parseAtomCodeConfigModels", (it) => {
+  it("reads the model table keys and skips unrelated sections", () => {
+    const config = [
+      'default_provider = "AtomGit-qwen3.8-27b"',
+      "",
+      "[providers]",
+      "",
+      "[provider_accounts.AtomGit]",
+      'provider = "openai"',
+      "",
+      '[models."AtomGit-glm5.3-flash"]',
+      'model = "glm5.3-flash"',
+      "reasoning_effort_levels = [",
+      '    "low",',
+      '    "high",',
+      "]",
+      "",
+      '[models."AtomGit-qwen3.8-27b"]',
+      'model = "qwen3.8-27b"',
+      "",
+      "[lsp]",
+      "enabled = false",
+      "",
+    ].join("\n");
+    assert.deepEqual(
+      parseAtomCodeConfigModels(config).map((model) => model.slug),
+      ["AtomGit-glm5.3-flash", "AtomGit-qwen3.8-27b"],
+    );
+  });
+
+  it("returns nothing for an empty or unparseable config", () => {
+    assert.deepEqual(parseAtomCodeConfigModels(""), []);
+    assert.deepEqual(parseAtomCodeConfigModels("not = [ valid"), []);
+  });
 });

@@ -42,7 +42,10 @@ const atomCodePresentation = {
  * "Default" runs what AtomCode's own `~/.atomcode/config.toml` selects; other
  * models are its configured model ids, which sessions also accept unlisted.
  */
-const atomCodeModels = (settings: AtomCodeSettings): ReadonlyArray<ServerProviderModel> =>
+const atomCodeModels = (
+  settings: AtomCodeSettings,
+  probedModels: ReadonlyArray<ServerProviderModel>,
+): ReadonlyArray<ServerProviderModel> =>
   providerModelsFromSettings(
     [
       {
@@ -52,6 +55,7 @@ const atomCodeModels = (settings: AtomCodeSettings): ReadonlyArray<ServerProvide
         isDefault: true,
         capabilities: ATOMCODE_MODEL_CAPABILITIES,
       },
+      ...probedModels,
     ],
     settings.customModels,
     ATOMCODE_MODEL_CAPABILITIES,
@@ -61,13 +65,14 @@ const snapshot = (
   settings: AtomCodeSettings,
   checkedAt: string,
   probe: ProviderProbeResult,
+  probedModels: ReadonlyArray<ServerProviderModel> = [],
 ): ServerProviderDraft =>
   buildServerProvider({
     driver: ATOMCODE_DRIVER_KIND,
     presentation: atomCodePresentation,
     enabled: settings.enabled,
     checkedAt,
-    models: atomCodeModels(settings),
+    models: atomCodeModels(settings, probedModels),
     probe,
   });
 
@@ -142,7 +147,49 @@ const checkAtomCodeAuth = Effect.fn("checkAtomCodeAuth")(function* (
 });
 
 /**
- * Reads `atomcode --version` and the passive auth files under AtomCode's home.
+ * Reads the model ids out of AtomCode's `config.toml`: each `[models."<id>"]`
+ * header is a model the selector accepts verbatim, so only that header line is
+ * read. A missing or malformed config yields no probed models.
+ */
+export function parseAtomCodeConfigModels(output: string): ReadonlyArray<ServerProviderModel> {
+  const ids = new Set<string>();
+  for (const line of output.split(/\r?\n/)) {
+    const header = /^\s*\[models\.(?:"((?:[^"\\]|\\.)*)"|([A-Za-z0-9_-]+))\]\s*(?:#.*)?$/.exec(
+      line,
+    );
+    if (header === null) continue;
+    const quoted = header[1] === undefined ? header[2] : header[1].replace(/\\(.)/g, "$1");
+    const id = quoted?.trim();
+    if (id !== undefined && id.length > 0) ids.add(id);
+  }
+
+  return [...ids].sort().map((slug) => ({
+    slug,
+    name: slug,
+    isCustom: false,
+    capabilities: null,
+  }));
+}
+
+/**
+ * Reads AtomCode's `config.toml` for its configured model ids. A passive file
+ * read (no session, no login), so a missing file just leaves "Default".
+ */
+const probeAtomCodeModels = Effect.fn("probeAtomCodeModels")(function* (
+  environment: NodeJS.ProcessEnv,
+) {
+  const home = atomCodeHome(environment);
+  if (home === undefined) return [];
+  const fileSystem = yield* FileSystem.FileSystem;
+  const output = yield* fileSystem
+    .readFileString(`${home}/config.toml`)
+    .pipe(Effect.orElseSucceed(() => ""));
+  return output.trim().length === 0 ? [] : parseAtomCodeConfigModels(output);
+});
+
+/**
+ * Reads `atomcode --version`, the passive auth files under AtomCode's home,
+ * and the model table of its `config.toml`.
  */
 export const checkAtomCodeProviderStatus = Effect.fn("checkAtomCodeProviderStatus")(function* (
   settings: AtomCodeSettings,
@@ -195,6 +242,7 @@ export const checkAtomCodeProviderStatus = Effect.fn("checkAtomCodeProviderStatu
   }
 
   const auth = yield* checkAtomCodeAuth(environment);
+  const probedModels = yield* probeAtomCodeModels(environment);
   const probe =
     auth.status === "unauthenticated"
       ? {
@@ -208,5 +256,5 @@ export const checkAtomCodeProviderStatus = Effect.fn("checkAtomCodeProviderStatu
             message: "AtomCode is installed but its login state could not be determined.",
           }
         : { status: "ready" as const };
-  return snapshot(settings, checkedAt, { installed: true, version, auth, ...probe });
+  return snapshot(settings, checkedAt, { installed: true, version, auth, ...probe }, probedModels);
 });
