@@ -1065,9 +1065,10 @@ export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type)
 }
 
 // 80 + headroom for the server-compile-cache entries the AtomCode/DSH provider
-// bundles add (35 entries observed locally vs ~28 upstream); the count check
-// itself still guards against payload bloat.
-export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 110;
+// bundles add. The fork's extra providers produce 75 cache entries after the
+// upstream merge (vs ~35 when this limit was first set), so 141 files total;
+// the count check itself still guards against payload bloat.
+export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 160;
 export const WINDOWS_SERVER_RESOURCE_SOURCE_DIR = "apps/desktop/prod-resources/windows-server";
 export const WINDOWS_SERVER_EXTRA_RESOURCES = [
   {
